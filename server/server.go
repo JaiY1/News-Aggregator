@@ -183,7 +183,7 @@ func (s *Server) writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 // externalURL builds an absolute URL for a path, honoring the reverse-proxy
-// X-Forwarded-Proto header (Railway/Render terminate TLS at the edge), so the
+// X-Forwarded-Proto header (Railway terminates TLS at the edge), so the
 // shareable /feed/<token> link uses https where appropriate.
 func (s *Server) externalURL(r *http.Request, path string) string {
 	scheme := r.Header.Get("X-Forwarded-Proto")
