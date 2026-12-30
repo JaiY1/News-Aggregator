@@ -4,6 +4,7 @@
 package server
 
 import (
+	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"html/template"
@@ -156,13 +157,19 @@ func (s *Server) requireAccessCode(next http.HandlerFunc) http.HandlerFunc {
 			if supplied == "" {
 				supplied = r.URL.Query().Get("code")
 			}
-			if supplied != s.cfg.AccessCode {
+			if !s.accessCodeOK(supplied) {
 				s.writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "Unauthorized"})
 				return
 			}
 		}
 		next(w, r)
 	}
+}
+
+// accessCodeOK compares in constant time so response timing doesn't reveal
+// how much of a guessed code was right.
+func (s *Server) accessCodeOK(supplied string) bool {
+	return subtle.ConstantTimeCompare([]byte(supplied), []byte(s.cfg.AccessCode)) == 1
 }
 
 // --- helpers ---
@@ -299,7 +306,7 @@ func (s *Server) signupSubmit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if s.cfg.AccessCode != "" && strings.TrimSpace(r.FormValue("code")) != s.cfg.AccessCode {
+	if s.cfg.AccessCode != "" && !s.accessCodeOK(strings.TrimSpace(r.FormValue("code"))) {
 		s.renderSignup(w, http.StatusOK, signupData{
 			Error:             "Invalid access code.",
 			Name:              name,
@@ -337,7 +344,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.FormValue("name"))
 	code := strings.TrimSpace(r.FormValue("code"))
 
-	if s.cfg.AccessCode != "" && code != s.cfg.AccessCode {
+	if s.cfg.AccessCode != "" && !s.accessCodeOK(code) {
 		s.renderSignup(w, http.StatusOK, signupData{LoginError: "Invalid access code.", LoginName: name})
 		return
 	}
@@ -395,23 +402,34 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON"})
 		return
 	}
-	allowed := map[string]bool{"name": true, "interests": true, "sources": true, "subreddits": true, "location": true}
+	// List columns must arrive as JSON arrays of strings and scalar columns as
+	// strings — anything else used to be written to the DB as-is (a string in
+	// a list column silently read back as [], an object failed with a 500).
+	listCols := map[string]bool{"interests": true, "sources": true, "subreddits": true}
+	stringCols := map[string]bool{"name": true, "location": true}
 	updates := map[string]any{}
 	for k, v := range body {
-		if !allowed[k] {
-			continue
-		}
-		// interests/sources/subreddits arrive as JSON arrays -> []string.
-		if arr, ok := v.([]any); ok {
+		switch {
+		case listCols[k]:
+			arr, ok := v.([]any)
+			if !ok {
+				s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": k + " must be an array of strings"})
+				return
+			}
 			strs := make([]string, 0, len(arr))
 			for _, e := range arr {
-				if s, ok := e.(string); ok {
-					strs = append(strs, s)
+				if str, ok := e.(string); ok && strings.TrimSpace(str) != "" {
+					strs = append(strs, strings.TrimSpace(str))
 				}
 			}
 			updates[k] = strs
-		} else {
-			updates[k] = v
+		case stringCols[k]:
+			str, ok := v.(string)
+			if !ok {
+				s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": k + " must be a string"})
+				return
+			}
+			updates[k] = strings.TrimSpace(str)
 		}
 	}
 	if err := s.db.UpdateUser(token, updates); err != nil {
@@ -522,6 +540,13 @@ func (s *Server) getArticles(w http.ResponseWriter, r *http.Request) {
 		if n, err := strconv.Atoi(l); err == nil {
 			limit = n
 		}
+	}
+	// SQLite treats a negative LIMIT as "no limit" — clamp so ?limit=-1 can't
+	// dump the whole articles table.
+	if limit < 1 {
+		limit = 1
+	} else if limit > 100 {
+		limit = 100
 	}
 	rows, err := s.db.GetArticlesByCategory(category, limit)
 	if err != nil {

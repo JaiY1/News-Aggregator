@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -81,5 +82,66 @@ func TestSignupInterestChips(t *testing.T) {
 		if _, ok := got[dropped]; ok {
 			t.Errorf("preset checkbox list should not include %q", dropped)
 		}
+	}
+}
+
+func newTestServer(t *testing.T) (*Server, *db.DB) {
+	t.Helper()
+	database, err := db.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { database.Close() })
+	if err := database.Init(); err != nil {
+		t.Fatalf("init db: %v", err)
+	}
+	srv, err := New(&config.Config{}, database, scraper.New(database), summarizer.New(database, ""))
+	if err != nil {
+		t.Fatalf("build server: %v", err)
+	}
+	return srv, database
+}
+
+// Regression: SQLite treats a negative LIMIT as unlimited, so ?limit=-1
+// returned every article.
+func TestGetArticlesLimitClamped(t *testing.T) {
+	srv, database := newTestServer(t)
+	for i := 0; i < 3; i++ {
+		if _, err := database.SaveArticle(&db.Article{URL: "https://example.com/" + string(rune('a'+i)), Title: "t", Category: "tech"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/articles?limit=-1", nil))
+	var out []map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode: %v (%s)", err, rec.Body.String())
+	}
+	if len(out) != 1 {
+		t.Fatalf("limit=-1 returned %d articles, want 1", len(out))
+	}
+}
+
+func TestUpdateUserRejectsWrongTypes(t *testing.T) {
+	srv, database := newTestServer(t)
+	user, err := database.CreateUser("tester")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{`{"interests": "tech"}`, `{"name": 5}`, `{"interests": {"a": 1}}`} {
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest("PUT", "/users/"+user.Token, strings.NewReader(body)))
+		if rec.Code != 400 {
+			t.Errorf("%s: status %d, want 400", body, rec.Code)
+		}
+	}
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("PUT", "/users/"+user.Token, strings.NewReader(`{"interests": ["tech", " ai "], "location": "NYC"}`)))
+	if rec.Code != 200 {
+		t.Fatalf("valid update: status %d: %s", rec.Code, rec.Body.String())
+	}
+	got, _ := database.GetUser(user.Token)
+	if len(got.Interests) != 2 || got.Interests[1] != "ai" || got.Location != "NYC" {
+		t.Fatalf("unexpected user after update: %+v", got)
 	}
 }

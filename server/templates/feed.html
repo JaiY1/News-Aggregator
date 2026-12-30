@@ -823,7 +823,14 @@
     const btn = document.getElementById("refreshBtn");
     btn.textContent = "↻ Refreshing…";
     btn.disabled = true;
-    await fetch(`/feed/${USER_TOKEN}/refresh`, { method: "POST" });
+    try {
+      await fetch(`/feed/${USER_TOKEN}/refresh`, { method: "POST" });
+    } catch (e) {
+      // Without this the button stayed disabled on "Refreshing…" forever.
+      btn.textContent = "↻ Refresh";
+      btn.disabled = false;
+      return;
+    }
 
     let attempts = 0;
     const poll = setInterval(async () => {

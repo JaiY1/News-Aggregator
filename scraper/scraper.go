@@ -155,6 +155,11 @@ func (s *Scraper) fetchOGImage(rawURL string) string {
 	}
 	defer resp.Body.Close()
 	content := readUntil(resp.Body, [][]byte{[]byte("</head>"), []byte("og:image")}, 500_000)
+	// Stopping right at "og:image" can cut the <meta> tag before its content=
+	// attribute (it may straddle a read chunk) — read on to the tag's end.
+	if i := strings.Index(string(content), "og:image"); i >= 0 && !strings.Contains(string(content[i:]), ">") {
+		content = append(content, readUntil(resp.Body, [][]byte{[]byte(">")}, 16_384)...)
+	}
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(string(content)))
 	if err != nil {
 		return ""
@@ -644,13 +649,32 @@ func anyContains(list []string, sub string) bool {
 	return false
 }
 
+// anyKeyword reports whether any keyword appears in text as a whole word or
+// phrase. A plain substring test made the spam filter's "bet" drop headlines
+// containing "better"/"between"/"alphabet", and "spread" drop "widespread".
 func anyKeyword(text string, keywords []string) bool {
 	for _, kw := range keywords {
-		if strings.Contains(text, strings.ToLower(kw)) {
+		if keywordRe(kw).MatchString(text) {
 			return true
 		}
 	}
 	return false
+}
+
+var (
+	keywordReMu    sync.Mutex
+	keywordReCache = map[string]*regexp.Regexp{}
+)
+
+func keywordRe(kw string) *regexp.Regexp {
+	keywordReMu.Lock()
+	defer keywordReMu.Unlock()
+	re, ok := keywordReCache[kw]
+	if !ok {
+		re = regexp.MustCompile(`(?i)(^|[^\pL\pN])` + regexp.QuoteMeta(kw) + `($|[^\pL\pN])`)
+		keywordReCache[kw] = re
+	}
+	return re
 }
 
 // SaveArticles persists articles, returning the ids of newly inserted rows.

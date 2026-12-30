@@ -123,3 +123,24 @@ func TestScrapeRSSLive(t *testing.T) {
 	}
 	t.Logf("parsed %d articles; first: %q (source=%q)", len(articles), articles[0].Title, articles[0].Source)
 }
+
+// Regression: negative keywords were substring-matched, so "bet" dropped
+// legitimate headlines containing "better"/"between" and "spread" dropped
+// "widespread".
+func TestAnyKeywordWholeWord(t *testing.T) {
+	neg := []string{"bet", "spread", "prop bet", "women's"}
+	for text, want := range map[string]bool{
+		"edwards plays better than ever":     false,
+		"widespread injuries hit the league": false,
+		"the battle between two contenders":  false,
+		"best bet for tonight's game":        true,
+		"a prop bet on gobert":               true,
+		"point spread moves after injury":    true,
+		"arsenal women's side wins again":    true,
+		"BET on the Wolves":                  true,
+	} {
+		if got := anyKeyword(strings.ToLower(text), neg); got != want {
+			t.Errorf("anyKeyword(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
