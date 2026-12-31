@@ -14,7 +14,7 @@ Single static binary, embedded HTML templates, pure-Go SQLite (no CGo).
 | `config`      | Env-driven settings + the RSS/Google News feed catalog     |
 | `db`          | SQLite persistence (users, articles, digests, cost log)    |
 | `scraper`     | Feed fetch/parse, Google News URL decode, enrichment       |
-| `summarizer`  | Anthropic (Claude Haiku 4.5) summaries + morning briefing  |
+| `summarizer`  | Anthropic (Claude Haiku 5.5) summaries + morning briefing  |
 | `server`      | HTTP handlers, web onboarding, feed UI (`net/http`)        |
 | `main.go`     | `serve` (HTTP) and `scheduler` (daily digest) entrypoints  |
 

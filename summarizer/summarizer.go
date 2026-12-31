@@ -1,5 +1,5 @@
 // Package summarizer generates per-article summaries and a bullet-point
-// morning briefing via the Anthropic API (Claude Haiku 4.5), and logs token
+// morning briefing via the Anthropic API (Claude Haiku 5.5), and logs token
 // cost. Ported from summarizer.py.
 package summarizer
 
@@ -18,11 +18,13 @@ import (
 	"news-aggregator/db"
 )
 
-// Haiku 4.5 pricing: $1.00 input / $5.00 output per MTok.
+// Haiku 5.5 pricing: $0.10 input / $0.50 output per MTok (prompts up to 100K
+// tokens; ours are far smaller). The SDK version pinned here has no constant
+// for it, so the bare model ID is used.
 const (
-	inputCostPerToken  = 1.00 / 1_000_000
-	outputCostPerToken = 5.00 / 1_000_000
-	model              = anthropic.ModelClaudeHaiku4_5
+	inputCostPerToken  = 0.10 / 1_000_000
+	outputCostPerToken = 0.50 / 1_000_000
+	model              = anthropic.Model("claude-haiku-5-5")
 )
 
 // Bullet is one item of the morning briefing. Each is clickable in the UI and
@@ -110,7 +112,10 @@ Summary:`, title, excerpt)
 
 	resp, err := s.client.Messages.New(context.Background(), anthropic.MessageNewParams{
 		Model:     model,
-		MaxTokens: 150,
+		MaxTokens: 2000, // Haiku 5.5 thinks by default; thinking counts toward this cap
+		OutputConfig: anthropic.OutputConfigParam{
+			Effort: anthropic.OutputConfigEffortLow,
+		},
 		Messages: []anthropic.MessageParam{
 			anthropic.NewUserMessage(anthropic.NewTextBlock(prompt)),
 		},
@@ -201,8 +206,9 @@ Headlines:
 
 	resp, err := s.client.Messages.New(context.Background(), anthropic.MessageNewParams{
 		Model:     model,
-		MaxTokens: 900,
+		MaxTokens: 4000, // Haiku 5.5 thinks by default; thinking counts toward this cap
 		OutputConfig: anthropic.OutputConfigParam{
+			Effort: anthropic.OutputConfigEffortLow,
 			Format: anthropic.JSONOutputFormatParam{Schema: briefingSchema},
 		},
 		Messages: []anthropic.MessageParam{
