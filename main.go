@@ -5,9 +5,13 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"news-aggregator/config"
@@ -60,8 +64,31 @@ func serve(cfg *config.Config, database *db.DB, scr *scraper.Scraper, sum *summa
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 15 * time.Second,
 	}
-	if err := httpSrv.ListenAndServe(); err != nil {
-		log.Fatalf("serve: %v", err)
+
+	// Railway (like most hosts) stops the old container with SIGTERM on every
+	// redeploy. Without a handler the process dies from the signal with a
+	// non-zero status, and Railway reports that as "Deploy Crashed". Shut down
+	// cleanly instead: stop accepting connections, let in-flight requests
+	// finish, then exit 0.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- httpSrv.ListenAndServe() }()
+
+	select {
+	case err := <-errCh:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("serve: %v", err)
+		}
+	case <-ctx.Done():
+		log.Println("Shutdown signal received, draining connections...")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := httpSrv.Shutdown(shutdownCtx); err != nil {
+			log.Printf("graceful shutdown: %v", err)
+		}
+		log.Println("Server stopped.")
 	}
 }
 
